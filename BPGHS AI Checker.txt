@@ -1,0 +1,90 @@
+import streamlit as st
+import requests
+from docx import Document
+from pptx import Presentation
+import pandas as pd
+import io
+
+# --- CONFIGURATION ---
+# Replace with your actual GPTZero API Key
+GPTZERO_API_KEY = "YOUR_GPTZERO_API_KEY_HERE"
+API_URL = "https://api.gptzero.me/v2/predict/text"
+
+st.set_page_config(page_title="AI Content Analyzer", page_icon="🔍")
+
+# --- FUNCTIONS TO EXTRACT TEXT ---
+def extract_text_from_docx(file):
+    doc = Document(file)
+    return "\n".join([para.text for para in doc.paragraphs])
+
+def extract_text_from_pptx(file):
+    prs = Presentation(file)
+    text = []
+    for slide in prs.slides:
+        for shape in slide.shapes:
+            if hasattr(shape, "text"):
+                text.append(shape.text)
+    return "\n".join(text)
+
+def extract_text_from_excel(file):
+    df = pd.read_excel(file)
+    return df.to_string()
+
+def check_ai_usage(text):
+    if len(text.split()) < 50:
+        return "Error", "Text is too short for reliable analysis (minimum 50 words)."
+    
+    headers = {"x-api-key": GPTZERO_API_KEY}
+    payload = {"document": text}
+    
+    try:
+        response = requests.post(API_URL, headers=headers, json=payload)
+        data = response.json()
+        # Extracting the percentage (probability of being AI)
+        prob = data['documents'][0]['completely_generated_prob']
+        return "Success", round(prob * 100, 2)
+    except Exception as e:
+        return "Error", str(e)
+
+# --- UI DESIGN ---
+st.title("🔍 AI Usage Detector")
+st.write("Upload your Office files or paste a Google Doc link to see what percentage is AI-generated.")
+
+tab1, tab2 = st.tabs(["Upload Files", "Google Documents"])
+
+with tab1:
+    uploaded_file = st.file_uploader("Choose a file", type=['docx', 'pptx', 'xlsx'])
+    
+    if uploaded_file is not None:
+        with st.spinner('Extracting text and analyzing...'):
+            file_type = uploaded_file.name.split('.')[-1]
+            text = ""
+            
+            if file_type == 'docx':
+                text = extract_text_from_docx(uploaded_file)
+            elif file_type == 'pptx':
+                text = extract_text_from_pptx(uploaded_file)
+            elif file_type == 'xlsx':
+                text = extract_text_from_excel(uploaded_file)
+            
+            if text:
+                status, result = check_ai_usage(text)
+                if status == "Success":
+                    st.metric(label="AI Usage Probability", value=f"{result}%")
+                    if result > 50:
+                        st.warning("High probability of AI generation detected.")
+                    else:
+                        st.success("This content appears to be human-written.")
+                else:
+                    st.error(f"Analysis failed: {result}")
+
+with tab2:
+    st.info("To analyze Google Docs/Sheets, ensure the 'Link Sharing' is set to 'Anyone with the link can view'.")
+    gdoc_link = st.text_input("Paste Google Doc/Slide Share Link")
+    
+    if st.button("Analyze Link"):
+        st.write("Note: For full automation, OAuth2 setup is required. For now, please download the Google Doc as a .docx and upload it in the 'Upload' tab.")
+
+# --- FOOTER ---
+st.divider()
+st.caption("Note: AI detection is probabilistic and can produce false positives. Use results as a guide, not absolute proof.")
